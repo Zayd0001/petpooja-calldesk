@@ -43,6 +43,7 @@ It holds no payment data and no passwords.
 Call Desk is **live in production** and is used every day by the Hardware team and the staff who raise calls to it.
 It has fully replaced the WhatsApp-group process for Hardware call-backs.
 
+| Item | Details |
 |---|---|
 | **Status** | Live, in daily use |
 | **Users** | ~90 staff (raisers, callers, managers, admin) |
