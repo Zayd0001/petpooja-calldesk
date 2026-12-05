@@ -9,8 +9,6 @@ In Call Desk:
 - it is tracked live until it is closed
 - every step is written to the team's Google Sheet automatically
 
-> **Note:** this public copy is for review. Project IDs, keys, URLs, sheet names and people's names are masked as `****`.
-> No customer or employee data is in this repository.
 
 | | |
 |---|---|
