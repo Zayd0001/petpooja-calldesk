@@ -15,7 +15,7 @@ In Call Desk:
 | **Backend bridge** | v7.13 (`apps-script/`) |
 | **Call connector** | v1.8.0 (`extension/`) |
 | **Users** | Company staff only, company Google sign-in |
-| **Owner** | `****` (Hardware Team) |
+| **Owner** | Zaid (Hardware Team) |
 
 
 ---
