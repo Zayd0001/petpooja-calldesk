@@ -9,13 +9,14 @@ In Call Desk:
 - it is tracked live until it is closed
 - every step is written to the team's Google Sheet automatically
 
-
+| | |
 |---|---|
 | **App** | v6.50 (`web/`) |
 | **Backend bridge** | v7.13 (`apps-script/`) |
 | **Call connector** | v1.8.0 (`extension/`) |
 | **Users** | Company staff only, company Google sign-in |
-| **Owner** | Zaid (Hardware Team) |
+| **Owner** | `****` (Hardware Team) |
+
 
 ---
 
