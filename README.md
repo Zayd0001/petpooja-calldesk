@@ -10,13 +10,12 @@ In Call Desk:
 - every step is written to the team's Google Sheet automatically
 
 
-| | |
 |---|---|
 | **App** | v6.50 (`web/`) |
 | **Backend bridge** | v7.13 (`apps-script/`) |
 | **Call connector** | v1.8.0 (`extension/`) |
 | **Users** | Company staff only, company Google sign-in |
-| **Owner** | `****` (Hardware Team) |
+| **Owner** | Zaid (Hardware Team) |
 
 ---
 
@@ -43,7 +42,6 @@ It holds no payment data and no passwords.
 Call Desk is **live in production** and is used every day by the Hardware team and the staff who raise calls to it.
 It has fully replaced the WhatsApp-group process for Hardware call-backs.
 
-| | |
 |---|---|
 | **Status** | Live, in daily use |
 | **Users** | ~90 staff (raisers, callers, managers, admin) |
