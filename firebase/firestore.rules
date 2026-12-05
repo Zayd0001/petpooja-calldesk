@@ -1,0 +1,183 @@
+rules_version = '2';
+// Petpooja Call Desk — Firestore security rules
+// Paste in Firebase console → Firestore Database → Rules → Publish.
+//
+// Who can do what (the app shows the same rules in its UI):
+//   user     raise calls, see own calls
+//   caller   take calls (claim from queue up to 5, start, close, release)
+//   manager  raise, see everything, assign any call to any caller, set callers away/available
+//   admin    everything + manage users
+// The Apps Script bridge (sheet sync, timers) uses the project owner's Google account, which is not limited by these rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.matches('.*@petpooja[.]com$');
+    }
+    function em() { return request.auth.token.email.lower(); }
+    function userPath() { return /databases/$(database)/documents/users/$(em()); }
+    function member() { return signedIn() && exists(userPath()) && get(userPath()).data.active == true; }
+    function role() { return get(userPath()).data.role; }
+    // per-person rights: users/{email}.perms = {right: true|false} overrides what the role gives by default
+    function perm(p, roles) { return member() && get(userPath()).data.get('perms', {}).get(p, role() in roles); }
+    function isAdmin()   { return member() && role() == 'admin'; }
+    function isManager() { return perm('board', ['manager', 'head', 'admin']); }
+    function isCaller()  { return member() && role() == 'caller'; }
+    function canRaise()  { return perm('raise', ['user', 'manager', 'head', 'admin']); }
+    // a Manager (not Main manager / Admin) acts only on calls of their own team tags; no tags = every team
+    function teamOk()    { return role() != 'manager' || get(userPath()).data.get('teams', []).size() == 0
+                                  || resource.data.get('source', '') in get(userPath()).data.get('teams', []); }
+    function canUsers()  { return perm('users', ['admin']); }
+    function canSettings() { return perm('settings', ['admin']); }
+    function canDelete() { return perm('deleteData', ['admin']); }
+    function changed()   { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function str(f, n)   { return !(f in request.resource.data) || (request.resource.data[f] is string && request.resource.data[f].size() <= n); }
+    // a field that names who did something must name the person signed in (identity comes from the token, never from the request)
+    function selfOr(f)   { return !(f in changed()) || request.resource.data[f] == em(); }
+
+    // ---------- users/{email} ----------
+    match /users/{email} {
+      // everyone in the app sees names / photos / availability; a signed-in person can always read their own doc
+      allow read: if member() || (signedIn() && email == em());
+      allow create, delete: if canUsers();
+      allow update: if canUsers()
+        // own presence + own call counter
+        || (member() && email == em()
+            && changed().hasOnly(['available', 'availableSince', 'awayReason', 'awaySince', 'photo', 'activeCount', 'lastAssignedAt', 'lastFreeAt', 'doneDay', 'doneCount', 'missStreak', 'wrapUntil', 'breakAfter', 'paused', 'push'])
+            && str('awayReason', 60) && str('breakAfter', 60) && str('photo', 500)
+            && (!('push' in changed()) || (request.resource.data.push is list && request.resource.data.push.size() <= 5))   // this person's own notification devices
+            && (!('paused' in changed()) || request.resource.data.paused in ['', 'sound', 'locked', 'idle']))
+        // managers move calls between callers -> may adjust any caller's counter / availability
+        || (isManager() && changed().hasOnly(['activeCount', 'lastAssignedAt', 'lastFreeAt', 'available', 'availableSince', 'awayReason', 'awaySince', 'missStreak', 'wrapUntil', 'breakAfter', 'paused']));
+    }
+
+    // ---------- presence/{email}: "I am still here" heartbeat (kept apart so it never wakes other screens) ----------
+    match /presence/{email} {
+      allow read: if isManager();
+      allow write: if member() && email == em();
+    }
+
+    // ---------- online/{email}_{day}: yesterday's online / available time, written by the caller's own app ----------
+    match /online/{id} {
+      allow read: if isManager() || (member() && resource.data.email == em());
+      allow create, update: if member() && id == em() + '_' + request.resource.data.day && request.resource.data.email == em();
+    }
+
+    // ---------- recs/{ticketId}: call recording links. Only callers, managers and admins (not the person who raised the call) ----------
+    match /recs/{id} {
+      allow read: if perm('recordings', ['caller', 'manager', 'head', 'admin']);
+      allow create, update: if isCaller() || isManager();
+      allow delete: if canDelete();
+    }
+
+    // ---------- tickets/{id} ----------
+    match /tickets/{id} {
+      allow read: if member();
+
+      allow create: if canRaise()
+        && request.resource.data.requesterEmail == em()
+        && request.resource.data.status in ['NEW', 'CALLBACK']
+        && request.resource.data.owner == ''
+        && request.resource.data.id == id
+        // fixed shapes: the app puts IDs and numbers into the page, so nothing else may get in
+        && id.matches('^GC-[0-9]{6}-[0-9]{3,4}$')
+        && request.resource.data.phone is string && request.resource.data.phone.matches('^[0-9]{10}$')
+        && request.resource.data.priority in ['Low', 'Normal', 'High']
+        && !('files' in request.resource.data)   // attached files are written only by the bridge
+        && str('notes', 3000) && str('org', 200) && str('requesterName', 100) && str('source', 80) && str('recallReason', 500);
+
+      allow update: if (isAdmin() || (
+            !changed().hasAny(['id', 'createdAt', 'requesterEmail', 'requesterName', 'phone', 'files'])   // a call's identity never changes
+            && selfOr('lastCaller') && selfOr('reopenedBy')
+            && str('remark', 30000) && str('notes', 6000) && str('concern', 100) && str('sheetStatus', 100)))
+        && ((isManager() && teamOk())
+        // the caller who holds the call
+        || (isCaller() && resource.data.owner == em())
+        // a caller claiming a waiting call for themselves
+        || (isCaller() && resource.data.status in ['NEW', 'CALLBACK']
+            && request.resource.data.owner == em() && request.resource.data.status == 'ASSIGNED')
+        // a caller reopens a "Not answering" call: back to the queue for the next free caller
+        || (isCaller() && resource.data.status == 'UNREACHABLE' && request.resource.data.status == 'NEW' && request.resource.data.owner == ''
+            && changed().hasOnly(['status', 'owner', 'activeOwner', 'prefOwner', 'assignedAt', 'closedAt', 'outcome', 'alertDue', 'held', 'picked',
+                                  'reopenedAt', 'reopenedBy', 'slaDue', 'remark', 'updatedAt', 'synced']))
+        // the caller who handled a closed call schedules it again (comes back to them first)
+        || (isCaller() && (resource.data.owner == em() || resource.data.get('lastCaller', '') == em())
+            && resource.data.status in ['DONE', 'UNREACHABLE'] && request.resource.data.status == 'CALLBACK'
+            && request.resource.data.owner == '' && request.resource.data.prefOwner == em()
+            && changed().hasOnly(['status', 'callbackAt', 'alertDue', 'prefOwner', 'owner', 'activeOwner', 'assignedAt', 'closedAt', 'outcome', 'held', 'picked',
+                                  'reopenedAt', 'reopenedBy', 'fu', 'fuFor', 'fuNext', 'fuStage', 'slaDue', 'remark', 'updatedAt', 'synced']))
+        // someone raising the same number again: only adds themselves + a note
+        || (canRaise() && changed().hasOnly(['alsoRequested', 'notes', 'updatedAt', 'synced'])
+            && request.resource.data.alsoRequested.hasAll(resource.data.alsoRequested)          // can only add,
+            && request.resource.data.alsoRequested.size() == resource.data.alsoRequested.size() + 1
+            && em() in request.resource.data.alsoRequested                                       // and only themselves
+            && request.resource.data.notes.size() > resource.data.notes.size())                  // notes only grow
+        // the person who raised it moves a scheduled call to now (back to the queue for the next free caller)
+        || (canRaise() && (resource.data.requesterEmail == em() || em() in resource.data.alsoRequested)
+            && resource.data.status == 'CALLBACK' && resource.data.owner == '' && request.resource.data.status == 'CALLBACK'
+            && request.resource.data.callbackAt <= request.time
+            && changed().hasOnly(['callbackAt', 'alertDue', 'prefOwner', 'remark', 'updatedAt', 'synced']))
+        // the person who raised it asks for an update (one open request at a time; not on calls fully closed)
+        || (canRaise() && (resource.data.requesterEmail == em() || em() in resource.data.alsoRequested)
+            && changed().hasOnly(['upd', 'updFor', 'updNext', 'remark', 'updatedAt', 'synced'])
+            && resource.data.get('upd', null) == null
+            && request.resource.data.upd.by == em()
+            && (!('note' in request.resource.data.upd) || (request.resource.data.upd.note is string && request.resource.data.upd.note.size() <= 300))
+            && request.resource.data.updFor is list && request.resource.data.updFor.size() <= 30
+            && request.resource.data.remark.size() > resource.data.remark.size()
+            && !(resource.data.status == 'DONE' && resource.data.sheetStatus == 'CLOSED AND POS ENTRY UPDATED')));
+
+      allow delete: if canDelete();
+    }
+
+    // ---------- audit/{id}: who did what (append-only: nobody can change or delete an entry; old ones are purged by the Apps Script) ----------
+    match /audit/{id} {
+      allow read: if isManager();
+      allow create: if member()
+        && request.resource.data.by == em()
+        && request.resource.data.at == request.time
+        && request.resource.data.keys().hasOnly(['at', 'by', 'action', 'target', 'detail'])
+        && request.resource.data.action is string && request.resource.data.action.size() <= 40
+        && str('target', 100) && str('detail', 500);
+    }
+
+    // ---------- openPhones/{phone}: one open call per number ----------
+    match /openPhones/{phone} {
+      allow read: if member();
+      allow create, update: if (canRaise() || isCaller()) && phone.matches('^[0-9]{10}$')   // update = replace a stale entry whose call is already closed; callers: reopen
+        && existsAfter(/databases/$(database)/documents/tickets/$(request.resource.data.ticketId));
+      allow delete: if isCaller() || isManager() || canDelete();
+    }
+
+    // ---------- dirty/{ticketId}: "this call changed, the sheet needs it" (v6.49). Only the Apps Script bridge reads and removes these.
+    //            No screen listens here, so marking a call wakes nobody (the old synced flag on the call itself woke every open screen).
+    //            Token check only (no extra document read per write); a stray marker only makes the bridge copy that call to the sheet again.
+    match /dirty/{id} {
+      allow create, update: if signedIn() && id.matches('^GC-[0-9]{6}-[0-9]{3,4}$')
+        && request.resource.data.keys().hasOnly(['at', 'by']) && request.resource.data.by == em();
+    }
+
+    // ---------- counters/{yyMMdd}: daily ticket number ----------
+    match /counters/{day} {
+      allow read: if canRaise();
+      allow create: if canRaise() && day.matches('^[0-9]{6}$') && request.resource.data.n == 1;
+      allow update: if canRaise() && request.resource.data.n == resource.data.n + 1;   // only counts up (no ID clashes)
+    }
+
+    // ---------- meta/{doc}: dropdown lists + manual open numbers (written by the Apps Script bridge) ----------
+    // ---------- sounds/{role}: custom ring / alert sound per role (small audio file, set by admins) ----------
+    match /sounds/{role} {
+      allow read: if member();
+      allow write: if canSettings() && role in ['caller', 'manager', 'user']
+        && request.resource.data.data is string && request.resource.data.data.size() <= 420000
+        && request.resource.data.data.matches('^data:audio/[a-z0-9.+-]+;base64,.*');
+    }
+
+    match /meta/{doc} {
+      allow read: if member();
+      allow write: if canSettings();
+    }
+  }
+}

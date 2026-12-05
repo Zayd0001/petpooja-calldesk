@@ -1,0 +1,8 @@
+{
+  "indexes": [
+    { "collectionGroup": "tickets", "queryScope": "COLLECTION", "fields": [ { "fieldPath": "requesterEmail", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "ASCENDING" } ] },
+    { "collectionGroup": "tickets", "queryScope": "COLLECTION", "fields": [ { "fieldPath": "alsoRequested", "arrayConfig": "CONTAINS" }, { "fieldPath": "createdAt", "order": "ASCENDING" } ] },
+    { "collectionGroup": "tickets", "queryScope": "COLLECTION", "fields": [ { "fieldPath": "lastCaller", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "ASCENDING" } ] }
+  ],
+  "fieldOverrides": []
+}

@@ -1,0 +1,5 @@
+# Petpooja Call Desk: static site, nothing to build.
+# Build minutes are not used; every production deploy costs 15 credits on the Free plan (300/month = 20 deploys).
+[build]
+  publish = "."
+  command = ""
