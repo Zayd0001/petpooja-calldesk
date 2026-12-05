@@ -9,7 +9,7 @@ In Call Desk:
 - it is tracked live until it is closed
 - every step is written to the team's Google Sheet automatically
 
-| | |
+| Item | Details |
 |---|---|
 | **App** | v6.50 (`web/`) |
 | **Backend bridge** | v7.13 (`apps-script/`) |
